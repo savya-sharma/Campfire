@@ -351,8 +351,9 @@ body.ui-hidden .ep-restore:hover { opacity: 1; }
 /* ------------------------------------------------------------ advanced drawer (lil-gui) */
 .lil-gui.root.advanced { top: 16px; right: calc(16px + var(--ep-width) + 10px); }
 
-/* ------------------------------------------------------------ tablet / phone: bottom sheet */
-@media (max-width: 700px) {
+/* ------------------------------------------------------------ phone / portrait tablet: bottom sheet
+   (keep in sync with SHEET_QUERY in controlPanel.js) */
+@media (max-width: 700px), (max-width: 900px) and (orientation: portrait) {
   .ep {
     top: auto;
     left: 8px;
@@ -380,7 +381,7 @@ body.ui-hidden .ep-restore:hover { opacity: 1; }
     background: rgba(255, 255, 255, 0.18);
   }
   .ep-header { padding-top: 4px; }
-  .ep-body { max-height: 52vh; }
+  .ep-body { max-height: 52vh; max-height: 52dvh; }   /* dvh: excludes the mobile browser bars */
   .ep-collapse svg { transform: rotate(0deg); }
   .ep[data-collapsed='true'] .ep-collapse svg { transform: rotate(180deg); }
   .ep input[type='range'] { height: 26px; }               /* bigger touch target */
@@ -397,6 +398,54 @@ body.ui-hidden .ep-restore:hover { opacity: 1; }
   #title p.credits { display: block; max-width: calc(100vw - 36px); font-size: 8.5px; }   /* licences: keep credits */
   #audio-status { top: 14px; bottom: auto; right: 14px; }
   .lil-gui.root.advanced { top: 12px; left: 8px; right: 8px; width: auto; max-height: 45vh; }
+}
+
+/* Narrow phones: title and sound pill no longer fit side by side, so the pill
+   sits just above the collapsed sheet instead (thumb reach, clear of the title). */
+@media (max-width: 420px) {
+  #audio-status { top: auto; bottom: 96px; right: 12px; }
+}
+
+/* Portrait tablets: a centred, narrower sheet instead of an edge-to-edge one. */
+@media (min-width: 701px) and (max-width: 900px) and (orientation: portrait) {
+  .ep { left: 50%; right: auto; width: min(560px, calc(100vw - 32px)); transform: translateX(-50%); bottom: 16px; }
+  body.ui-hidden .ep { transform: translate(-50%, -6px); }
+  #title h1 { font-size: 20px; }
+  #title p:not(.credits) { display: block; }
+}
+
+/* ------------------------------------------------------------ touch: finger-sized targets (≥ 40 px) */
+@media (pointer: coarse) {
+  :root { --ep-width: 340px; }          /* room for the brand next to three 40 px buttons */
+  .ep-icon-btn { width: 40px; height: 40px; border-radius: 10px; }
+  .ep-icon-btn svg { width: 17px; height: 17px; }
+  .ep-section-head { min-height: 46px; font-size: 11px; }
+  .ep-label { font-size: 13px; }
+  .ep-value { font-size: 12.5px; }
+  .ep-row { padding: 8px 0; }
+  .ep input[type='range'] { height: 32px; }
+  .ep input[type='range']::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -8px; }
+  .ep input[type='range']::-moz-range-thumb { width: 18px; height: 18px; }
+  .ep-switch { width: 42px; height: 24px; }
+  .ep-switch i { width: 18px; height: 18px; }
+  .ep-switch[aria-checked='true'] i { transform: translateX(18px); }
+  .ep-text-btn { height: 42px; font-size: 12.5px; }
+  .ep-restore { width: 44px; height: 44px; }
+  .ep-name { font-size: 12px; }
+  .ep-status { font-size: 10.5px; }
+}
+
+/* ------------------------------------------------------------ short landscape (phones on their side) */
+@media (max-height: 560px) and (orientation: landscape) {
+  .ep { top: 10px; right: 10px; }
+  .ep-body { max-height: calc(100vh - 84px); max-height: calc(100dvh - 84px); }
+  .ep-header { padding-top: 8px; padding-bottom: 8px; }
+  #title { left: 16px; bottom: 12px; }
+  #title h1 { font-size: 15px; }
+  #title p:not(.credits) { display: none; }
+  #title p.credits { max-width: 46vw; font-size: 8.5px; }
+  #audio-status { right: 12px; bottom: 10px; }
+  .lil-gui.root.advanced { top: 10px; max-height: calc(100vh - 20px); }
 }
 
 @media (prefers-reduced-motion: reduce) {

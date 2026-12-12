@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { viewportUniforms } from '../viewport.js';
 
 /**
  * Sparks as THREE.Points. The CPU writes each particle's attributes once;
@@ -18,7 +19,7 @@ export function createEmbers(count, {
     uSpread: { value: spread },
     uWind: { value: 0 },
     uHeight: { value: 1 },
-    uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+    uPointScale: viewportUniforms.uPointScale,   // live: pixel ratio × viewport × FOV (viewport.js)
     uHot: { value: new THREE.Color(hot) },
     uCold: { value: new THREE.Color(cold) },
   };
@@ -36,7 +37,7 @@ export function createEmbers(count, {
       uniform float uSpread;
       uniform float uWind;
       uniform float uHeight;
-      uniform float uPixelRatio;
+      uniform float uPointScale;
       attribute float aSpeed;
       attribute float aOffset;
       varying float vLife;
@@ -53,7 +54,7 @@ export function createEmbers(count, {
 
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mv;
-        gl_PointSize = uSize * uPixelRatio * (1.0 - life) * (10.0 / -mv.z);
+        gl_PointSize = uSize * uPointScale * (1.0 - life) * (10.0 / -mv.z);
       }
     `,
     fragmentShader: /* glsl */ `

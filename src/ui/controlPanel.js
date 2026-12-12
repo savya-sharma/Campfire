@@ -8,15 +8,22 @@ import {
  * hide, collapse), collapsible sections built from the controls config, and
  * a footer with Reset / Hide controls.
  *
- * Desktop: compact card top-right. Phones: a bottom sheet (collapsed to its
- * header by default so the fire stays visible).
+ * Desktop: compact card top-right. Phones and portrait tablets: a bottom
+ * sheet. Wherever the panel would cover a large share of the scene (sheet,
+ * touch tablets, short landscape phones) it starts collapsed to its header,
+ * so the fire is the first thing seen. `onLayoutChange` fires whenever its
+ * on-screen area changes (the camera keeps the subject clear of it).
  */
-export function createControlPanel({ sections, onReset, onToggleAdvanced }) {
-  const isSmall = window.matchMedia('(max-width: 700px)').matches;
+export const SHEET_QUERY = '(max-width: 700px), (max-width: 900px) and (orientation: portrait)';
+const COLLAPSED_QUERY = `${SHEET_QUERY}, (max-width: 1100px) and (pointer: coarse), (max-height: 560px)`;
+
+export function createControlPanel({ sections, onReset, onToggleAdvanced, onLayoutChange }) {
+  const isSheet = window.matchMedia(SHEET_QUERY).matches;
+  const startCollapsed = window.matchMedia(COLLAPSED_QUERY).matches;
 
   const panel = document.createElement('aside');
   panel.className = 'ep';
-  panel.dataset.collapsed = String(isSmall);
+  panel.dataset.collapsed = String(startCollapsed);
   panel.setAttribute('aria-label', 'Environment controls');
 
   // ---------------------------------------------------------------- header
@@ -49,7 +56,7 @@ export function createControlPanel({ sections, onReset, onToggleAdvanced }) {
   const controls = [];
 
   for (const section of sections) {
-    const s = createSection({ title: section.title, icon: section.icon, open: section.open && !isSmall });
+    const s = createSection({ title: section.title, icon: section.icon, open: section.open && !isSheet });
     for (const def of section.controls) {
       const control = def.type === 'toggle' ? createToggle(def) : createSlider(def);
       controls.push(control);
@@ -96,12 +103,18 @@ export function createControlPanel({ sections, onReset, onToggleAdvanced }) {
     panel.dataset.collapsed = String(value);
     collapseBtn.setAttribute('aria-label', value ? 'Expand panel' : 'Collapse panel');
     collapseBtn.dataset.tip = value ? 'Expand panel' : 'Collapse panel';
+    onLayoutChange?.();
   }
 
   function setHidden(value) {
     document.body.classList.toggle('ui-hidden', value);
     if (value) restore.focus({ preventScroll: true });
+    onLayoutChange?.();
   }
+  // Size changes (expand/collapse animation, sections opening, layout switch on rotate).
+  const resizeObserver = new ResizeObserver(() => onLayoutChange?.());
+  resizeObserver.observe(panel);
+  setCollapsed(startCollapsed);
 
   const onKey = (event) => {
     if (event.key.toLowerCase() !== 'h' || event.target.closest?.('input, textarea, select')) return;
@@ -129,8 +142,11 @@ export function createControlPanel({ sections, onReset, onToggleAdvanced }) {
   return {
     /** Re-read every control from the scene (e.g. after mute was toggled elsewhere). */
     refresh: () => controls.forEach((c) => c.refresh()),
+    /** The panel's area on screen, or null while the UI is hidden. */
+    visibleRect: () => (document.body.classList.contains('ui-hidden') ? null : panel.getBoundingClientRect()),
     dispose() {
       cancelAnimationFrame(raf);
+      resizeObserver.disconnect();
       window.removeEventListener('keydown', onKey);
       tooltip.dispose();
       panel.remove();

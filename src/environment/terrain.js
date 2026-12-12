@@ -37,6 +37,36 @@ function sandRelief(x, z, d) {
   return drifts * fade + rim;
 }
 
+/**
+ * Height of the RENDERED terrain surface at (x, z): the mesh is a grid of
+ * flat triangles, so between its vertices it is not exactly heightAt().
+ * Objects that must touch the visible ground (rocks) use this.
+ * Falls back to heightAt() before the terrain mesh exists.
+ */
+const MAX_CONTACTS = 4;   // rocks that get a contact shadow
+let grid = null;   // { size, segments } of the built mesh
+export function surfaceHeightAt(x, z) {
+  if (!grid) return heightAt(x, z);
+  const step = grid.size / grid.segments;
+  const half = grid.size / 2;
+  const fx = (x + half) / step;
+  const fz = (z + half) / step;
+  const ix = Math.floor(fx);
+  const iz = Math.floor(fz);
+  const u = fx - ix;
+  const w = fz - iz;
+  const x0 = -half + ix * step;
+  const z0 = -half + iz * step;
+  // PlaneGeometry splits each cell along the (ix, iz+1)–(ix+1, iz) diagonal.
+  const ha = heightAt(x0, z0);
+  const hb = heightAt(x0, z0 + step);
+  const hc = heightAt(x0 + step, z0 + step);
+  const hd = heightAt(x0 + step, z0);
+  return u + w <= 1
+    ? ha + u * (hd - ha) + w * (hb - ha)
+    : hc + (1 - u) * (hb - hc) + (1 - w) * (hd - hc);
+}
+
 /** 0..1 wetness: damp patches in the meadow just beyond the sand (dew the heat hasn't dried). */
 function dampAt(x, z) {
   const d = Math.hypot(x, z);
@@ -59,6 +89,7 @@ function dampAt(x, z) {
 export function createTerrain(segments, groundMap) {
   const geometry = new THREE.PlaneGeometry(groundMap.size, groundMap.size, segments, segments);
   geometry.rotateX(-Math.PI / 2);
+  grid = { size: groundMap.size, segments };
 
   const pos = geometry.attributes.position;
   const damp = new Float32Array(pos.count);
@@ -85,6 +116,9 @@ export function createTerrain(segments, groundMap) {
     uDetail: { value: createNoiseTexture() },   // tileable noise: 1 fetch instead of ~8 hashes
     uAsh: { value: new THREE.Color('#2a2724') },
     uChar: { value: new THREE.Color('#0c0b0a') },
+    // Rock contact shadows (setContacts): per rock, centre + axis direction, radii.
+    uContactA: { value: Array.from({ length: MAX_CONTACTS }, () => new THREE.Vector4()) },
+    uContactR: { value: Array.from({ length: MAX_CONTACTS }, () => new THREE.Vector2()) },
   };
 
   const material = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
@@ -108,6 +142,8 @@ export function createTerrain(segments, groundMap) {
         uniform float uGroundSize, uShowMap;
         uniform vec3 uLushA, uLushB, uDryA, uDryB, uBareA, uBareB, uMossA, uMossB, uSandA, uSandB, uAsh, uChar;
         uniform float uSandBump;
+        uniform vec4 uContactA[${MAX_CONTACTS}];   // x, z, cos, sin of each rock's contact ellipse
+        uniform vec2 uContactR[${MAX_CONTACTS}];   // its radii (0 = unused)
         varying float vDamp;
         varying vec2 vGround;
         vec4 groundWeights;        // shared by the colour, roughness and normal steps
@@ -161,7 +197,24 @@ export function createTerrain(segments, groundMap) {
         // Grey ash close to the fire, black char right under it.
         ground = mix(ground, uAsh, 1.0 - smoothstep(0.45, 1.15, d));
         ground = mix(ground, uChar, 1.0 - smoothstep(0.2, 0.62, d));
-        diffuseColor.rgb *= ground * mix(0.88, 1.08, n2);`)
+        diffuseColor.rgb *= ground * mix(0.88, 1.08, n2);
+
+        // Contact shadow: where a rock sits, light can't reach the sand right
+        // against it (ambient occlusion; also the low coal glow, which casts no
+        // shadow, would otherwise light the sand right behind a rock). Without
+        // it a rock reads as hovering. Darkest at the contact line, fading out
+        // over ~25 cm.
+        float contactAO = 1.0;
+        for (int i = 0; i < ${MAX_CONTACTS}; i++) {
+          vec2 r = uContactR[i];
+          if (r.x <= 0.0) continue;
+          vec4 c = uContactA[i];
+          vec2 q = gp - c.xy;
+          q = vec2(dot(q, c.zw), dot(q, vec2(-c.w, c.z)));
+          float outside = (length(q / r) - 1.0) * min(r.x, r.y);   // ≈ metres outside the outline
+          contactAO *= mix(0.15, 1.0, smoothstep(0.0, 0.25, outside));
+        }
+        diffuseColor.rgb *= contactAO;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         // Per-type roughness: soil is dusty, moss slightly smoother.
         roughnessFactor = mix(dot(groundWeights, vec4(0.95, 0.9, 1.0, 0.8)), 0.92, sandMask);
@@ -192,5 +245,15 @@ export function createTerrain(segments, groundMap) {
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
-  return { mesh, uniforms };
+
+  /** Contact ellipses from rocks.js ({ x, z, cos, sin, rx, rz }). */
+  function setContacts(contacts) {
+    for (let i = 0; i < MAX_CONTACTS; i++) {
+      const c = contacts[i];
+      uniforms.uContactA.value[i].set(c?.x ?? 0, c?.z ?? 0, c?.cos ?? 1, c?.sin ?? 0);
+      uniforms.uContactR.value[i].set(c?.rx ?? 0, c?.rz ?? 0);
+    }
+  }
+
+  return { mesh, uniforms, setContacts };
 }

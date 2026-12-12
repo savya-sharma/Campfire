@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { viewportUniforms } from '../viewport.js';
 
 export const HORIZON = new THREE.Color('#0d1a2e');
 const ZENITH = new THREE.Color('#02040b');
@@ -70,7 +71,7 @@ export function createSky() {
     positions.set([v.x, v.y, v.z], i * 3);
     seeds[i] = Math.random();
   }
-  const starUniforms = { uTime: { value: 0 }, uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) } };
+  const starUniforms = { uTime: { value: 0 }, uPixelRatio: viewportUniforms.uPixelRatio };   // live renderer pixel ratio
   const stars = new THREE.Points(
     new THREE.BufferGeometry()
       .setAttribute('position', new THREE.BufferAttribute(positions, 3))

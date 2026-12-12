@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { viewportUniforms } from '../viewport.js';
 import { NOISE_GLSL } from '../glsl/noise.js';
 
 /**
@@ -12,7 +13,7 @@ export function createSmoke(count = 90) {
     uOpacity: { value: 0.5 },
     uWind: { value: 0 },
     uHeight: { value: 1 },
-    uScale: { value: window.innerHeight * 0.5 },  // converts world size → pixels
+    uScale: viewportUniforms.uViewScale,   // world size → pixels (viewport.js, kept live)
   };
 
   const position = new Float32Array(count * 3);

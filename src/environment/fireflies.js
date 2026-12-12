@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { viewportUniforms } from '../viewport.js';
 import { heightAt } from './terrain.js';
 
 /**
@@ -17,7 +18,7 @@ export function createFireflies(count) {
   const uniforms = {
     uTime: { value: 0 },
     uBrightness: { value: 1 },
-    uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+    uPointScale: viewportUniforms.uPointScale,   // live: pixel ratio × viewport × FOV (viewport.js)
     uColor: { value: new THREE.Color('#d4ff6a') },
   };
 
@@ -50,7 +51,7 @@ export function createFireflies(count) {
     blending: THREE.AdditiveBlending,
     vertexShader: /* glsl */ `
       uniform float uTime;
-      uniform float uPixelRatio;
+      uniform float uPointScale;
       attribute float aSeed;
       attribute float aSpeed;
       varying float vGlow;
@@ -77,7 +78,7 @@ export function createFireflies(count) {
         float depth = -mv.z;
         vGlow *= exp(-pow(0.05 * depth, 2.0));
 
-        gl_PointSize = max((5.0 + 7.0 * vGlow) * uPixelRatio * (7.0 / depth), 2.0);
+        gl_PointSize = max((5.0 + 7.0 * vGlow) * uPointScale * (7.0 / depth), 2.0);
       }
     `,
     fragmentShader: /* glsl */ `

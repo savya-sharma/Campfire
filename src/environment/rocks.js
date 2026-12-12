@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
-import { heightAt } from './terrain.js';
+import { surfaceHeightAt } from './terrain.js';
 import { SHADOW_ONLY_LAYER } from '../lighting.js';
 
 /**
@@ -26,22 +26,27 @@ const MODELS = {
     // An optimized copy is used automatically if present, else the original scan.
     urls: [`${BASE}rock2/rock2-web.glb`, `${BASE}rock2/scene.gltf`],
     width: 2.3,
-    sink: 0.12,        // fraction of its height buried in the ground
     prepare: prepareScan,
   },
   simple: {
     urls: [`${BASE}a_simple_rock/scene.gltf`],
     width: 2.4,
-    sink: 0.1,
     prepare: prepareSimple,
   },
 };
 
 /**
  * Returns the group right away; the models stream in and are added when ready.
- * `onLoad` runs once both are placed (main.js refreshes the static moon shadow).
+ * `onLoad(contacts)` runs once both are placed, with each rock's ground-contact
+ * ellipse (main.js passes them to the terrain for contact shadows and
+ * refreshes the static moon shadow).
+ *
+ * `lite` (low-end devices): the photogrammetry scan is a ~54 MB download whose
+ * 8K textures need ~0.5 GB of memory to decode before they are shrunk, enough
+ * to crash a low-memory phone browser. There, its spot gets the light model
+ * (1K textures, 500 triangles) instead, so the composition stays the same.
  */
-export function createRocks({ onLoad } = {}) {
+export function createRocks({ onLoad, lite = false } = {}) {
   const group = new THREE.Group();
   const loader = new GLTFLoader();
   // three.js dropped spec-gloss materials; prepareSimple() rebuilds that material
@@ -49,19 +54,22 @@ export function createRocks({ onLoad } = {}) {
   loader.register(() => ({ name: 'KHR_materials_pbrSpecularGlossiness' }));
 
   Promise.all(ROCK_LAYOUT.map(async (rock) => {
-    const spec = MODELS[rock.model];
+    const spec = MODELS[lite ? 'simple' : rock.model];
     const gltf = await loadFirst(loader, spec.urls);
-    if (!gltf) return;
+    if (!gltf) return null;
     await spec.prepare(gltf.scene);
     gltf.scene.traverse((o) => {
       if (o.isMesh) o.castShadow = o.receiveShadow = true;
     });
-    const holder = place(gltf.scene, rock, spec);
+    const { holder, contact } = place(gltf.scene, rock, spec);
     group.add(holder);
     // Heavy models (the 640k-triangle scan) would be re-drawn into every
     // shadow map face each frame. A low-poly convex hull casts their shadow instead.
     if (countTriangles(holder) > HEAVY_TRIANGLES) group.add(createShadowProxy(holder));
-  })).then(() => onLoad?.());
+    return contact;
+  }))
+    .catch((error) => { console.error('Rocks failed to load', error); return []; })
+    .then((contacts) => onLoad?.(contacts.filter(Boolean)));
 
   return group;
 }
@@ -112,14 +120,30 @@ async function loadFirst(loader, urls) {
 }
 
 /**
- * Normalise any model and set it on the terrain:
- *   centre its footprint, put its base at y = 0, scale it to the layout size,
- *   then rest it on the LOWEST ground under its footprint and bury it a little,
- *   so it never floats on uneven sand.
+ * Normalise any model and set it INTO the terrain:
+ *   centre its footprint, scale it to the layout size, rotate it, then lower it
+ *   against the RENDERED ground surface under every vertex (not its bounding
+ *   box: a rotated child's box is larger than the rock and left it floating).
+ *
+ * Grounding rule: split the rock into 16 slices around its centre. In each
+ * slice find the OUTER band (vertices within 85 % of that slice's widest
+ * reach) and its lowest point. Real rocks are rounded underneath: if only
+ * their lowest point touched the sand you would see under the bulge and the
+ * rock would look like it hovers. Burying the outer band means the sand meets
+ * the rock at its full width, like a stone that has settled in. The rock goes
+ * down until 70 % of the slices are `BURY` below the sand (an odd lip should
+ * not drag the whole rock under), and the total sink is capped.
+ *
+ * Returns the holder and the contact ellipse where rock meets ground.
  */
+const SECTORS = 16;
+const BURY = 0.02;             // m: the base edge sits this far under the sand
+const OUTER_BAND = 0.85;       // fraction of a slice's widest reach that counts as its edge
+const MAX_SINK = 0.3;          // never bury more than this fraction of the height
+
 function place(model, rock, spec) {
   model.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(model);
+  const box = new THREE.Box3().setFromObject(model, true);   // precise: real vertices
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   model.position.set(-center.x, -box.min.y, -center.z);
@@ -129,15 +153,80 @@ function place(model, rock, spec) {
   holder.add(model);
   holder.scale.setScalar(scale);
   holder.rotation.y = rock.rotY;
+  holder.position.set(rock.x, 0, rock.z);
+  holder.updateMatrixWorld(true);
 
-  const radius = (Math.max(size.x, size.z) * scale) / 2;
-  let ground = heightAt(rock.x, rock.z);
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    ground = Math.min(ground, heightAt(rock.x + Math.cos(a) * radius * 0.8, rock.z + Math.sin(a) * radius * 0.8));
+  // World-space vertices (sampled), with their height above the ground below them.
+  const points = sampleVertices(holder, 40000).map((p) => ({
+    x: p.x, z: p.z, d: p.y - surfaceHeightAt(p.x, p.z),
+    angle: Math.atan2(p.z - rock.z, p.x - rock.x),
+    radius: Math.hypot(p.x - rock.x, p.z - rock.z),
+  }));
+
+  const sector = (a) => Math.min(SECTORS - 1, Math.floor(((a + Math.PI) / (Math.PI * 2)) * SECTORS));
+  const reach = new Array(SECTORS).fill(0);
+  for (const p of points) reach[sector(p.angle)] = Math.max(reach[sector(p.angle)], p.radius);
+  const edgeLow = new Array(SECTORS).fill(Infinity);
+  for (const p of points) {
+    const s = sector(p.angle);
+    if (p.radius >= reach[s] * OUTER_BAND) edgeLow[s] = Math.min(edgeLow[s], p.d);
   }
-  holder.position.set(rock.x, ground - size.y * scale * spec.sink, rock.z);
-  return holder;
+  const filled = edgeLow.filter(Number.isFinite).sort((a, b) => a - b);
+  const reference = filled[Math.floor((filled.length - 1) * 0.7)];
+  let minimum = Infinity;
+  for (const p of points) minimum = Math.min(minimum, p.d);
+  const height = size.y * scale;
+  // Lower by (reference + BURY), but keep the deepest point within MAX_SINK.
+  const drop = Math.min(reference + BURY, minimum + height * MAX_SINK);
+  holder.position.y = -drop;
+  holder.updateMatrixWorld(true);
+
+  return { holder, contact: contactEllipse(points.map((p) => ({ ...p, d: p.d - drop })), rock, sector) };
+}
+
+function sampleVertices(root, max) {
+  const meshes = [];
+  let total = 0;
+  root.traverse((o) => { if (o.isMesh) { meshes.push(o); total += o.geometry.attributes.position.count; } });
+  const step = Math.max(1, Math.floor(total / max));
+  const out = [];
+  for (const mesh of meshes) {
+    const pos = mesh.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i += step) out.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
+  }
+  return out;
+}
+
+/**
+ * Where the rock meets the sand: per slice, the outermost vertex near ground
+ * level; an ellipse is fitted to those (principal axes of their spread).
+ * Shape: { x, z, cos, sin, rx, rz } in metres.
+ */
+function contactEllipse(points, rock, sector) {
+  const edge = new Array(SECTORS).fill(null);
+  for (const p of points) {
+    if (p.d > 0.03) continue;                       // only near / below the ground line
+    const s = sector(p.angle);
+    if (!edge[s] || p.radius > edge[s].radius) edge[s] = p;
+  }
+  const ring = edge.filter(Boolean);
+  if (ring.length < 3) return null;
+  const cx = ring.reduce((a, p) => a + p.x, 0) / ring.length;
+  const cz = ring.reduce((a, p) => a + p.z, 0) / ring.length;
+  let sxx = 0; let szz = 0; let sxz = 0;
+  for (const p of ring) { sxx += (p.x - cx) ** 2; szz += (p.z - cz) ** 2; sxz += (p.x - cx) * (p.z - cz); }
+  const theta = 0.5 * Math.atan2(2 * sxz, sxx - szz);   // major axis direction
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  let rx = 0; let rz = 0;
+  for (const p of ring) {
+    const dx = p.x - cx; const dz = p.z - cz;
+    rx = Math.max(rx, Math.abs(dx * cos + dz * sin));
+    rz = Math.max(rz, Math.abs(-dx * sin + dz * cos));
+  }
+  // The fitted extents are a box's half-sizes; an ellipse with those radii
+  // would cut the corners of a squarish footprint, so it is widened a little.
+  return { x: cx, z: cz, cos, sin, rx: Math.max(rx * 1.12, 0.05), rz: Math.max(rz * 1.12, 0.05) };
 }
 
 /** Photogrammetry scan: fix the export's zero roughness and shrink its 8K textures. */

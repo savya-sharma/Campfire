@@ -10,7 +10,7 @@ import { uniforms as u, VIEWS, setView } from '../fire/fireMaterial.js';
  *
  * `settings` holds the non-uniform values; main.js applies them in onChange.
  */
-export function createAdvancedGui(settings, { onGeometry, onChange }) {
+export function createAdvancedGui(settings, { onGeometry, onChange, qualityOptions, qualityStatus }) {
   const gui = new GUI({ title: 'Advanced' });
   gui.domElement.classList.add('glass', 'advanced');
   gui.onChange(onChange);
@@ -26,7 +26,11 @@ export function createAdvancedGui(settings, { onGeometry, onChange }) {
   view.add(settings, 'autoOrbit').name('Slow orbit');
   view.add(settings, 'timeSpeed', 0, 3, 0.01).name('Time speed (0 = pause)');
 
+  // Quality: Auto follows the device and its frame rate; a named profile pins it.
   const perf = gui.addFolder('Performance');
+  perf.add(settings, 'quality', qualityOptions).name('Quality');
+  const status = { active: qualityStatus() };
+  const statusCtrl = perf.add(status, 'active').name('Active').disable();
   perf.add(settings, 'adaptiveResolution').name('Adaptive resolution');
 
   const ground = gui.addFolder('Ground');
@@ -87,5 +91,7 @@ export function createAdvancedGui(settings, { onGeometry, onChange }) {
       return !gui._hidden;
     },
     reset: () => gui.reset(),
+    /** Show the profile / resolution actually in use. */
+    refreshQuality() { status.active = qualityStatus(); statusCtrl.updateDisplay(); },
   };
 }
