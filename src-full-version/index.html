@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <title>Fire Simulation Lab</title>
+</head>
+<body>
+  <canvas id="webgl"></canvas>
+
+  <aside id="info">
+    <h1>Fire Lab</h1>
+    <p class="hint">Drag to orbit · scroll to zoom · tweak everything on the right</p>
+    <section>
+      <h2>Geometry</h2>
+      <div id="geo-summary"></div>
+      <table id="attr-table">
+        <thead><tr><th>attribute</th><th>itemSize</th><th>count</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section>
+      <h2>View</h2>
+      <div id="view-label"></div>
+    </section>
+  </aside>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
